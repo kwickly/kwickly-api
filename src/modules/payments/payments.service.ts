@@ -4,6 +4,7 @@ import { db } from '../../db/index';
 import { payments } from '../../db/schema/payments';
 import { orders } from '../../db/schema/orders';
 import { customerSubscriptions } from '../../db/schema/subscriptions';
+import { requireEnv } from '../../shared/env';
 
 export class PaymentsService {
   /**
@@ -40,7 +41,7 @@ export class PaymentsService {
    * Webhook handler to verify Razorpay signature and fulfill the order.
    */
   async handleWebhook(signature: string, bodyText: string, payload: any) {
-    const secret = process.env.RAZORPAY_WEBHOOK_SECRET || 'fallback-secret';
+    const secret = requireEnv('RAZORPAY_WEBHOOK_SECRET');
     const expectedSignature = crypto
       .createHmac('sha256', secret)
       .update(bodyText)

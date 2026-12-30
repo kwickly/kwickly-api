@@ -3,6 +3,9 @@ import { jwt } from '@elysiajs/jwt';
 import { db } from '../../db';
 import { eq } from 'drizzle-orm';
 import { rolePermissions, permissions } from '../../db/schema/rbac';
+import { tenants } from '../../db/schema/tenants';
+import { auditLogs } from '../../db/schema/auditLogs';
+import { requireEnv } from '../../shared/env';
 
 export type JwtPayload = {
   sub: string;         // User ID
@@ -17,11 +20,11 @@ export const authPlugin = (app: Elysia) => app
   .use(
     jwt({
       name: 'jwt',
-      secret: process.env.JWT_SECRET || 'super-secret-fallback-key',
+      secret: requireEnv('JWT_SECRET'),
       exp: '15m', // Access tokens expire quickly (Stateless)
     })
   )
-  .derive(async ({ jwt, cookie: { auth_session }, headers }) => {
+  .derive(async ({ jwt, cookie: { auth_session }, headers, set, request }) => {
     // 1. Try to get token from Authorization header (Bearer token) - for Mobile App
     let token = headers['authorization']?.split(' ')[1];
     
@@ -41,10 +44,35 @@ export const authPlugin = (app: Elysia) => app
       return { user: null };
     }
 
-    // Support impersonation for Platform Owners/Super Admins
+    // Support impersonation for Platform Owners/Super Admins — fail-closed, audited
     const impersonateTenantId = headers['x-impersonate-tenant-id'] as string | undefined;
+    const originalTenantId = payload.tenantId;
     if (impersonateTenantId && (payload.role === 'platform_owner' || payload.role === 'super_admin')) {
+      const [targetTenant] = await db
+        .select({ id: tenants.id })
+        .from(tenants)
+        .where(eq(tenants.id, impersonateTenantId));
+      // Fail closed: deny impersonation of a non-existent tenant
+      if (!targetTenant) {
+        set.status = 403;
+        return { user: null };
+      }
       payload.tenantId = impersonateTenantId;
+
+      // Audit trail: record impersonation request
+      const ipAddress = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
+      const userAgent = request.headers.get('user-agent') || 'unknown';
+      await db.insert(auditLogs).values({
+        tenantId: impersonateTenantId,
+        userId: payload.sub,
+        userRole: payload.role,
+        method: 'POST',
+        path: '/v1/platform/impersonate',
+        payload: { impersonatedTenantId: impersonateTenantId, originalTenantId },
+        statusCode: 200,
+        ipAddress,
+        userAgent,
+      }).catch((err) => console.error('[Audit] impersonation log failed:', err));
     }
 
     return { user: payload };

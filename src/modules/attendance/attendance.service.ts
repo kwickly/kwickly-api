@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { db } from '../../db/index';
 import { staffAttendance } from '../../db/schema/staff';
 import { branches } from '../../db/schema/branches';
+import { requireEnv } from '../../shared/env';
 
 export class AttendanceService {
   /**
@@ -19,7 +20,7 @@ export class AttendanceService {
     if (!branch) throw new Error('Branch not found.');
 
     // In a real scenario, use a secret stored in environment variables or branch settings
-    const STATIC_SECRET = process.env.JWT_SECRET || 'fallback-secret-for-dev';
+    const STATIC_SECRET = requireEnv('JWT_SECRET');
     
     const payload = {
       type: 'STAFF_DUTY',
@@ -50,7 +51,7 @@ export class AttendanceService {
     }
 
     // Verify signature
-    const STATIC_SECRET = process.env.JWT_SECRET || 'fallback-secret-for-dev';
+    const STATIC_SECRET = requireEnv('JWT_SECRET');
     const rawPayload = { type, branchId, tenantId: payload.tenantId };
     const expectedSig = crypto.createHmac('sha256', STATIC_SECRET).update(JSON.stringify(rawPayload)).digest('hex');
 

@@ -311,7 +311,7 @@ export const ordersController = new Elysia({ prefix: '/v1/orders' })
 
     return {
       success: true,
-      tables: tables.map(t => ({ id: t.id, name: t.name, qrToken: t.qrToken, status: t.status }))
+      tables: tables.map(t => ({ id: t.id, name: t.name, status: t.status }))
     };
   })
 

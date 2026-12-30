@@ -1,6 +1,7 @@
 import { Elysia, t } from 'elysia';
 import { eventBus, EVENTS } from './events.ts';
 import { jwt } from '@elysiajs/jwt';
+import { requireEnv } from './env';
 
 /**
  * WebSocket Plugin for Kwickly API
@@ -10,7 +11,7 @@ export const websocketPlugin = new Elysia({ name: 'kds-websocket' })
   .use(
     jwt({
       name: 'jwt',
-      secret: process.env.JWT_SECRET || 'fallback-secret-for-dev',
+      secret: requireEnv('JWT_SECRET'),
     })
   )
   .ws('/kds', {
