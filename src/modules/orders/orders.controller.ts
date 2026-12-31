@@ -21,15 +21,15 @@ export const ordersController = new Elysia({ prefix: '/v1/orders' })
    * Does NOT require authentication.
    */
   .post('/public/:slug', async ({ params: { slug }, body }) => {
+    // 1. Validation for dine_in mode & qrToken (before DB access)
+    if (body.mode === 'dine_in' && !body.qrToken) {
+      return { success: false, error: 'Dine-in orders require a valid table QR code.' };
+    }
+
     // Look up tenantId by slug
     const [tenant] = await db.select({ id: tenants.id }).from(tenants).where(eq(tenants.slug, slug)).limit(1);
     if (!tenant) {
       return { success: false, error: 'Restaurant not found' };
-    }
-
-    // 1. Validation for dine_in mode & qrToken
-    if (body.mode === 'dine_in' && !body.qrToken) {
-      return { success: false, error: 'Dine-in orders require a valid table QR code.' };
     }
 
     let realBranchId = body.branchId;
