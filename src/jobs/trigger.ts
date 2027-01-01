@@ -8,7 +8,8 @@ import { requireEnv } from '../shared/env';
  */
 export const trigger = triggerClient({
   id: 'kwickly-api',
-  apiKey: requireEnv('TRIGGER_API_KEY'),
+  // Use TRIGGER_SECRET_KEY to match .env configuration
+  apiKey: requireEnv('TRIGGER_SECRET_KEY'),
   apiUrl: process.env.TRIGGER_API_URL,
 });
 
