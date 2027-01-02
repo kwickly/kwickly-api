@@ -1,0 +1,11 @@
+{
+  "exceptions": [
+    {
+      "id": "GHSA-mrhx-c7xc-m3w5",
+      "package": "zod",
+      "severity": "HIGH",
+      "reason": "Transitive zod@3.25.76 required by @trigger.dev/core@4.9.10 and @scalar/openapi-types@0.2.0 (@elysiajs/swagger). Patched in zod@4.6.6 (breaking major v4). Application src/ does not import zod directly or validate untrusted oversized collections with zod.",
+      "reviewBy": "2027-04-01"
+    }
+  ]
+}
