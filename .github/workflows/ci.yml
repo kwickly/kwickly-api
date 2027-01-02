@@ -35,7 +35,7 @@ jobs:
       - name: Apply database migrations
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/kwickly_test
-        run: bunx drizzle-kit push --force
+        run: bunx drizzle-kit migrate
 
       - name: Typecheck
         run: bunx tsc --noEmit

@@ -275,7 +275,7 @@ describe('S001 Behavioral Security Qualification', () => {
       }
     });
 
-    it('SEC-03.3: ignores impersonation header for non-privileged cashier and creates no audit row', async () => {
+    it('SEC-03.3: ignores impersonation header for non-privileged cashier, keeps original tenant/role context, and creates no audit row', async () => {
       const cashierToken = await signJwt({ sub: tenantACashierId, role: 'cashier', roleId: null, tenantId: tenantAId, branchId: branchAId });
       const res = await app.handle(new Request('http://localhost/probe', {
         headers: { authorization: `Bearer ${cashierToken}`, 'x-impersonate-tenant-id': tenantBId },
@@ -283,6 +283,8 @@ describe('S001 Behavioral Security Qualification', () => {
       expect(res.status).toBe(200);
       const body: any = await res.json();
       expect(body.tenantId).toBe(tenantAId);
+      expect(body.sub).toBe(tenantACashierId);
+      expect(body.role).toBe('cashier');
 
       const logs = await db.select().from(auditLogs).where(eq(auditLogs.userId, tenantACashierId));
       expect(logs.length).toBe(0);
@@ -432,7 +434,11 @@ describe('S001 Behavioral Security Qualification', () => {
       expect(pushJob.sendPushNotification).toBeDefined();
 
       // Legacy v2 src/jobs/trigger.ts uses triggerClient which is absent in @trigger.dev/sdk v4.4.6,
-      // and is not imported by src/index.ts.
+      // and is not imported by src/index.ts (so disabled state / missing TRIGGER_SECRET_KEY does not crash API startup).
+      const fs = await import('fs');
+      const path = await import('path');
+      const indexSrc = fs.readFileSync(path.resolve(import.meta.dir, '../../index.ts'), 'utf-8');
+      expect(indexSrc).not.toContain('jobs/trigger');
       await expect(import(`../../jobs/trigger.ts?t=${Date.now()}`)).rejects.toThrow();
 
       if (orig) process.env.TRIGGER_SECRET_KEY = orig;
