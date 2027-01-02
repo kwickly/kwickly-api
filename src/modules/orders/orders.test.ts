@@ -1,38 +1,48 @@
-import { describe, expect, it, spyOn } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test';
 import { Elysia } from 'elysia';
 import jwt from 'jsonwebtoken';
 import { OrdersService } from './orders.service.ts';
 
-spyOn(OrdersService.prototype, 'placeOrder').mockImplementation(async (tenantId: string, payload: any) => {
-  if (!payload.items || payload.items.length === 0) throw new Error('Order must contain at least one item');
-  
-  let subtotal = 0;
-  const mockPrices: Record<string, number> = {
-    'item-1': 100,
-    'item-2': 50
-  };
+let placeOrderSpy: ReturnType<typeof spyOn>;
+let getOrderHistorySpy: ReturnType<typeof spyOn>;
 
-  const finalOrderItems = payload.items.map((i: any) => {
-    const unitPrice = mockPrices[i.menuItemId] || 0;
-    const total = unitPrice * i.quantity;
-    subtotal += total;
-    return { menuItemId: i.menuItemId, quantity: i.quantity, unitPrice, total };
+beforeAll(() => {
+  placeOrderSpy = spyOn(OrdersService.prototype, 'placeOrder').mockImplementation(async (tenantId: string, payload: any) => {
+    if (!payload.items || payload.items.length === 0) throw new Error('Order must contain at least one item');
+    
+    let subtotal = 0;
+    const mockPrices: Record<string, number> = {
+      'item-1': 100,
+      'item-2': 50
+    };
+
+    const finalOrderItems = payload.items.map((i: any) => {
+      const unitPrice = mockPrices[i.menuItemId] || 0;
+      const total = unitPrice * i.quantity;
+      subtotal += total;
+      return { menuItemId: i.menuItemId, quantity: i.quantity, unitPrice, total };
+    });
+
+    return {
+      order: {
+        id: 'mock-order-id',
+        tenantId,
+        branchId: payload.branchId,
+        status: 'pending',
+        subtotal: subtotal.toString(),
+        total: subtotal.toString()
+      },
+      kot: { id: 'mock-kot-id' }
+    } as any;
   });
 
-  return {
-    order: {
-      id: 'mock-order-id',
-      tenantId,
-      branchId: payload.branchId,
-      status: 'pending',
-      subtotal: subtotal.toString(),
-      total: subtotal.toString()
-    },
-    kot: { id: 'mock-kot-id' }
-  } as any;
+  getOrderHistorySpy = spyOn(OrdersService.prototype, 'getOrderHistory').mockResolvedValue([]);
 });
 
-spyOn(OrdersService.prototype, 'getOrderHistory').mockResolvedValue([]);
+afterAll(() => {
+  placeOrderSpy?.mockRestore();
+  getOrderHistorySpy?.mockRestore();
+});
 
 // Create a mock token for authPlugin bypass.
 // SEC-01: Use JWT_SECRET from env — fail if missing (no hardcoded fallback).

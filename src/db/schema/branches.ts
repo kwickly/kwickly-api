@@ -7,6 +7,7 @@ import {
   real,
   jsonb,
   uniqueIndex,
+  unique,
   index} from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { tenants } from './tenants';
@@ -33,6 +34,7 @@ export const branches = pgTable('branches', {
 }, (table) => ({
   idxTenant: index('idx_branches_tenant_id').on(table.tenantId),
   unqTenantBranch: uniqueIndex('unq_branch_tenant_name').on(table.tenantId, table.name),
+  unqIdTenant: unique('unq_branches_id_tenant').on(table.id, table.tenantId),
 }));
 
 // ─── Relations ──────────────────────────────────────────────────────────────

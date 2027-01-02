@@ -7,8 +7,10 @@ import {
   timestamp,
   pgEnum,
   index,
+  uniqueIndex,
+  unique,
 } from 'drizzle-orm/pg-core';
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 import { tenants } from './tenants';
 import { branches } from './branches';
 import { users } from './users';
@@ -61,11 +63,17 @@ export const orders = pgTable('orders', {
   tableNumber:    text('table_number'),       // free-text for POS / tableless orders
   tableId:        uuid('table_id').references(() => restaurantTables.id),  // FK to registered table (nullable)
   sessionId:      uuid('session_id'),                                       // FK to table_sessions set after insert
+  idempotencyKey:  text('idempotency_key'),
+  idempotencyHash: text('idempotency_hash'),
   createdAt:      timestamp('created_at').defaultNow().notNull(),
   updatedAt:      timestamp('updated_at').defaultNow().notNull(),
   deletedAt: timestamp('deleted_at'),
 }, (table) => ({
   idxTenantBranchCreated: index('idx_orders_tenant_branch_created').on(table.tenantId, table.branchId, table.createdAt),
+  idxTenantIdempotency: uniqueIndex('idx_orders_tenant_idempotency')
+    .on(table.tenantId, table.idempotencyKey)
+    .where(sql`${table.idempotencyKey} IS NOT NULL`),
+  unqIdTenant: unique('unq_orders_id_tenant').on(table.id, table.tenantId),
 }));
 
 // ─── Order Items ─────────────────────────────────────────────────────────────

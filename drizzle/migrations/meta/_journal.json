@@ -64,6 +64,27 @@
       "when": 1798853187743,
       "tag": "0008_reconcile_s001_schema_drift",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798854913264,
+      "tag": "0009_mig01_kots_tenant_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798877341917,
+      "tag": "0010_fin02_orders_idempotency",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798878689521,
+      "tag": "0011_f41_kots_composite_tenant_fk",
+      "breakpoints": true
     }
   ]
 }

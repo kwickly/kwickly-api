@@ -1,4 +1,5 @@
 import { eq, and, isNull, desc, sql } from 'drizzle-orm';
+import { addMinor, formatMinorToMoney, multiplyMinorByQty, parseMoneyToMinor } from '../../shared/money.ts';
 import { db } from '../../db/index.ts';
 import { tenants, tenantBillingMeters, users, devices } from '../../db/schema/index.ts';
 
@@ -19,13 +20,13 @@ export class BillingService {
   /**
    * Get or create the active billing meter for the current month
    */
-  async getOrCreateActiveMeter(tenantId: string): Promise<any> {
+  async getOrCreateActiveMeter(tenantId: string, dbConn: any = db): Promise<any> {
     const now = new Date();
     const billingPeriodStart = new Date(now.getFullYear(), now.getMonth(), 1);
     const billingPeriodEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
 
     // Look for an existing meter for this period
-    const [existingMeter] = await db
+    const [existingMeter] = await dbConn
       .select()
       .from(tenantBillingMeters)
       .where(
@@ -42,7 +43,7 @@ export class BillingService {
     }
 
     // Retrieve active staff count
-    const [staffCountRes] = await db
+    const [staffCountRes] = await dbConn
       .select({ count: sql<number>`count(*)` })
       .from(users)
       .where(
@@ -56,7 +57,7 @@ export class BillingService {
     const activeStaffCount = Number(staffCountRes?.count || 0);
 
     // Retrieve active device count
-    const [deviceCountRes] = await db
+    const [deviceCountRes] = await dbConn
       .select({ count: sql<number>`count(*)` })
       .from(devices)
       .where(
@@ -69,7 +70,7 @@ export class BillingService {
     const activeDeviceCount = Number(deviceCountRes?.count || 0);
 
     // Create a new billing meter record
-    const [newMeter] = await db
+    const [newMeter] = await dbConn
       .insert(tenantBillingMeters)
       .values({
         tenantId,
@@ -88,14 +89,14 @@ export class BillingService {
   }
 
   /**
-   * Increment the order count in the active billing meter
+   * Increment the order count in the active billing meter (atomic SQL increment, transaction-safe)
    */
-  async incrementOrderCount(tenantId: string): Promise<void> {
-    const meter = await this.getOrCreateActiveMeter(tenantId);
-    await db
+  async incrementOrderCount(tenantId: string, dbConn: any = db): Promise<void> {
+    const meter = await this.getOrCreateActiveMeter(tenantId, dbConn);
+    await dbConn
       .update(tenantBillingMeters)
       .set({
-        orderCount: meter.orderCount + 1,
+        orderCount: sql`${tenantBillingMeters.orderCount} + 1`,
         updatedAt: new Date(),
       })
       .where(eq(tenantBillingMeters.id, meter.id));
@@ -133,69 +134,63 @@ export class BillingService {
     const plan = tenant.plan;
     const limits = PLAN_LIMITS[plan] || { includedStaff: 0, includedDevices: 0, includedOrders: 0 };
     
-    // 1. Calculate Base Fee
-    let baseAmount = parseFloat(tenant.baseFee);
+    // 1. Calculate Base Fee (FIN-01: integer minor units)
+    let baseMinor = parseMoneyToMinor(tenant.baseFee, { fieldName: 'tenant.baseFee' });
     
     // Minimum Active Tenant Fee override for PAYG/Metered models if baseFee is set to 0.
-    if (tenant.billingModel === 'METERED' && baseAmount === 0) {
-      baseAmount = 299.00;
+    if (tenant.billingModel === 'METERED' && baseMinor === 0) {
+      baseMinor = 29900;
     }
 
     // 2. Calculate Order Transaction Fees
-    let orderFee = 0;
+    let orderFeeMinor = 0;
     const orders = meter.orderCount;
     
     if (tenant.billingModel === 'METERED') {
       if (tenant.customOrderRate) {
-        orderFee = orders * parseFloat(tenant.customOrderRate);
+        if (orders > 0) {
+          orderFeeMinor = multiplyMinorByQty(parseMoneyToMinor(tenant.customOrderRate, { fieldName: 'customOrderRate' }), orders);
+        }
       } else {
-        // Metered progressive volume tiers:
-        // 0 - 1500: ₹4.00 per order
-        // 1501 - 3000: ₹3.00 per order
-        // 3001 - 10000: ₹2.00 per order
-        // > 10000: ₹1.50 per order
         if (orders <= 1500) {
-          orderFee = orders * 4.00;
+          orderFeeMinor = orders * 400;
         } else if (orders <= 3000) {
-          orderFee = (1500 * 4.00) + ((orders - 1500) * 3.00);
+          orderFeeMinor = (1500 * 400) + ((orders - 1500) * 300);
         } else if (orders <= 10000) {
-          orderFee = (1500 * 4.00) + (1500 * 3.00) + ((orders - 3000) * 2.00);
+          orderFeeMinor = (1500 * 400) + (1500 * 300) + ((orders - 3000) * 200);
         } else {
-          orderFee = (1500 * 4.00) + (1500 * 3.00) + (7000 * 2.00) + ((orders - 10000) * 1.50);
+          orderFeeMinor = (1500 * 400) + (1500 * 300) + (7000 * 200) + ((orders - 10000) * 150);
         }
       }
     } else {
-      // FLAT rate has included orders. Extra orders are charged flat at ₹2.50 per order.
       if (orders > limits.includedOrders) {
-        orderFee = (orders - limits.includedOrders) * 2.50;
+        orderFeeMinor = (orders - limits.includedOrders) * 250;
       }
     }
 
     // 3. Calculate Extra Staff Fees
-    let staffFee = 0;
-    if (meter.activeStaffCount > limits.includedStaff) {
-      staffFee = (meter.activeStaffCount - limits.includedStaff) * 100.00;
-    }
+    const staffFeeMinor = meter.activeStaffCount > limits.includedStaff
+      ? (meter.activeStaffCount - limits.includedStaff) * 10000
+      : 0;
 
     // 4. Calculate Extra Device Fees
-    let deviceFee = 0;
-    if (meter.activeDeviceCount > limits.includedDevices) {
-      deviceFee = (meter.activeDeviceCount - limits.includedDevices) * 499.00;
-    }
+    const deviceFeeMinor = meter.activeDeviceCount > limits.includedDevices
+      ? (meter.activeDeviceCount - limits.includedDevices) * 49900
+      : 0;
 
     // 5. Calculate Extra SMS Fees (beyond 200 free messages)
-    let smsFee = 0;
-    if (meter.smsCount > 200) {
-      smsFee = (meter.smsCount - 200) * 1.50;
-    }
+    const smsFeeMinor = meter.smsCount > 200
+      ? (meter.smsCount - 200) * 150
+      : 0;
 
-    const totalDue = baseAmount + orderFee + staffFee + deviceFee + smsFee;
+    const totalDueMinor = [baseMinor, orderFeeMinor, staffFeeMinor, deviceFeeMinor, smsFeeMinor]
+      .reduce((acc, v) => addMinor(acc, v), 0);
 
     // Update the record with calculated amount
     const [updatedMeter] = await db
       .update(tenantBillingMeters)
       .set({
-        amountDue: totalDue.toFixed(2),
+        amountDue: formatMinorToMoney(totalDueMinor),
         updatedAt: new Date(),
       })
       .where(eq(tenantBillingMeters.id, meter.id))
@@ -204,12 +199,12 @@ export class BillingService {
     return {
       meter: updatedMeter,
       breakdown: {
-        baseFee: baseAmount,
-        orderFee,
-        staffFee,
-        deviceFee,
-        smsFee,
-        total: totalDue,
+        baseFee: formatMinorToMoney(baseMinor),
+        orderFee: formatMinorToMoney(orderFeeMinor),
+        staffFee: formatMinorToMoney(staffFeeMinor),
+        deviceFee: formatMinorToMoney(deviceFeeMinor),
+        smsFee: formatMinorToMoney(smsFeeMinor),
+        total: formatMinorToMoney(totalDueMinor),
       }
     };
   }
