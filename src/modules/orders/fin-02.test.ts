@@ -9,16 +9,19 @@ import {
   payments,
   restaurantTables,
   tableSessions,
+  tenantBillingMeters,
 } from '../../db/schema/index.ts';
 import { eventBus, EVENTS } from '../../shared/events.ts';
 import { createIsolatedMultiTenantFixtures, type MultiTenantFixtures } from '../../test/fixtures.ts';
 import { IdempotencyConflictError, OrdersService } from './orders.service.ts';
 import { PaymentsService } from '../payments/payments.service.ts';
+import { BillingService } from '../billing/billing.service.ts';
 
 describe('S002 [FIN-02] Atomic Order & KOT Transactions, Idempotency & Concurrency', () => {
   let fx: MultiTenantFixtures;
   const ordersService = new OrdersService();
   const paymentsService = new PaymentsService();
+  const billingService = new BillingService();
 
   beforeAll(async () => {
     fx = await createIsolatedMultiTenantFixtures('fin02');
@@ -301,5 +304,86 @@ describe('S002 [FIN-02] Atomic Order & KOT Transactions, Idempotency & Concurren
 
     const [paidOrder] = await db.select().from(orders).where(eq(orders.id, placed.order!.id));
     expect(paidOrder!.status).toBe('accepted');
+  });
+
+  it('F43: commits billing meter atomically with order, recovers on failure, and scopes idempotency per tenant', async () => {
+    const key = `f43-${fx.runId}`;
+    const meterBefore = await billingService.getOrCreateActiveMeter(fx.tenantAId);
+
+    // 1. Simulated billing meter failure inside tx rolls back order & KOT
+    await expect(
+      ordersService.placeOrder(
+        fx.tenantAId,
+        {
+          branchId: fx.branchAId,
+          type: 'paid',
+          mode: 'takeaway',
+          items: [{ menuItemId: fx.menuItemAId, quantity: 1 }],
+        },
+        {
+          idempotencyKey: key,
+          onOrderCreatedInTx: () => {
+            throw new Error('Simulated billing meter failure');
+          },
+        }
+      )
+    ).rejects.toThrow('Simulated billing meter failure');
+
+    const meterAfterFail = await billingService.getOrCreateActiveMeter(fx.tenantAId);
+    expect(meterAfterFail.orderCount).toBe(meterBefore.orderCount);
+
+    // 2. Retry with same key succeeds and increments meter by exactly 1
+    await ordersService.placeOrder(
+      fx.tenantAId,
+      {
+        branchId: fx.branchAId,
+        type: 'paid',
+        mode: 'takeaway',
+        items: [{ menuItemId: fx.menuItemAId, quantity: 1 }],
+      },
+      {
+        idempotencyKey: key,
+        onOrderCreatedInTx: async (tx) => {
+          await billingService.incrementOrderCount(fx.tenantAId, tx);
+        },
+      }
+    );
+
+    // 3. Idempotent replay does not double-increment meter
+    const replay = await ordersService.placeOrder(
+      fx.tenantAId,
+      {
+        branchId: fx.branchAId,
+        type: 'paid',
+        mode: 'takeaway',
+        items: [{ menuItemId: fx.menuItemAId, quantity: 1 }],
+      },
+      {
+        idempotencyKey: key,
+        onOrderCreatedInTx: async (tx) => {
+          await billingService.incrementOrderCount(fx.tenantAId, tx);
+        },
+      }
+    );
+    expect(replay.idempotentReplay).toBe(true);
+
+    const meterAfterSuccess = await billingService.getOrCreateActiveMeter(fx.tenantAId);
+    expect(meterAfterSuccess.orderCount).toBe(meterBefore.orderCount + 1);
+
+    // 4. Same idempotencyKey in Tenant B is permitted (tenant-scoped)
+    const tenantBOrder = await ordersService.placeOrder(
+      fx.tenantBId,
+      {
+        branchId: fx.branchBId,
+        type: 'paid',
+        mode: 'takeaway',
+        items: [{ menuItemId: fx.menuItemBId, quantity: 1 }],
+      },
+      { idempotencyKey: key }
+    );
+    expect(tenantBOrder.order!.tenantId).toBe(fx.tenantBId);
+
+    // Clean up billing meters created for these isolated test tenants
+    await db.delete(tenantBillingMeters).where(eq(tenantBillingMeters.tenantId, fx.tenantAId));
   });
 });

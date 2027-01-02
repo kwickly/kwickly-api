@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { inArray } from 'drizzle-orm';
-import { db } from '../db/index.ts';
+import { db, resolveDatabaseDriver } from '../db/index.ts';
 import { tenants, branches, menuItems } from '../db/schema/index.ts';
 import {
   validateTestConnectionUrl,
@@ -107,5 +107,18 @@ describe('S002 [TEST-01] Reusable PostgreSQL Qualification Foundation', () => {
 
     const afterTenants = await db.select({ id: tenants.id }).from(tenants);
     expect(afterTenants.length).toBe(beforeCount);
+  });
+
+  it('F40: selects transaction-capable drivers explicitly and rejects neon-http', () => {
+    expect(resolveDatabaseDriver('postgres://cvs@localhost:5432/kwickly_test')).toBe('postgres-js');
+    expect(resolveDatabaseDriver('postgres://user:pass@ep-cool.aws.neon.tech:5432/kwickly')).toBe('neon-serverless');
+    expect(resolveDatabaseDriver('postgres://user:pass@ep-cool.aws.neon.tech:5432/kwickly', 'postgres-js')).toBe('postgres-js');
+    expect(() =>
+      resolveDatabaseDriver('postgres://user:pass@ep-cool.aws.neon.tech:5432/kwickly', 'neon-http')
+    ).toThrow('incompatible with FIN-02 interactive transactions');
+    expect(() =>
+      resolveDatabaseDriver('postgres://cvs@localhost:5432/kwickly_test', 'unknown-driver')
+    ).toThrow('Unsupported DB_DRIVER');
+    expect(() => resolveDatabaseDriver('not-a-valid-url')).toThrow('not a valid PostgreSQL connection URL');
   });
 });

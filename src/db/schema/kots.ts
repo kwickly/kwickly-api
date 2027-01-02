@@ -1,6 +1,6 @@
 import {
   uuid,
-  pgTable, text, integer, timestamp, pgEnum, index } from 'drizzle-orm/pg-core';
+  pgTable, text, integer, timestamp, pgEnum, index, foreignKey } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { orders } from './orders';
 import { branches } from './branches';
@@ -32,6 +32,16 @@ export const kots = pgTable('kots', {
 }, (table) => ({
   idxTenant: index('idx_kots_tenant_id').on(table.tenantId),
   idxBranchCreated: index('idx_kots_branch_created').on(table.branchId, table.createdAt),
+  fkBranchTenant: foreignKey({
+    columns: [table.branchId, table.tenantId],
+    foreignColumns: [branches.id, branches.tenantId],
+    name: 'fk_kots_branch_tenant',
+  }),
+  fkOrderTenant: foreignKey({
+    columns: [table.orderId, table.tenantId],
+    foreignColumns: [orders.id, orders.tenantId],
+    name: 'fk_kots_order_tenant',
+  }),
 }));
 
 // ─── Relations ───────────────────────────────────────────────────────────────

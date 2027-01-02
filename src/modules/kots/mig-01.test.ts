@@ -36,6 +36,34 @@ describe('S002 [MIG-01] KOT Tenant Integrity & Cross-Tenant Enforcement', () => 
         }).execute()
       ).rejects.toThrow();
 
+      // 2b. F41: DB-level composite FK rejection for valid tenantA + Tenant B branchId
+      await expect(
+        db.insert(kots).values({
+          tenantId: fx.tenantAId,
+          orderId: placed.order!.id,
+          branchId: fx.branchBId,
+          kotRound: 98,
+          status: 'pending',
+        }).execute()
+      ).rejects.toThrow();
+
+      // 2c. F41: DB-level composite FK rejection for valid tenantA + Tenant B orderId
+      const placedB = await ordersService.placeOrder(fx.tenantBId, {
+        branchId: fx.branchBId,
+        type: 'paid',
+        mode: 'takeaway',
+        items: [{ menuItemId: fx.menuItemBId, quantity: 1 }],
+      });
+      await expect(
+        db.insert(kots).values({
+          tenantId: fx.tenantAId,
+          orderId: placedB.order!.id,
+          branchId: fx.branchAId,
+          kotRound: 97,
+          status: 'pending',
+        }).execute()
+      ).rejects.toThrow();
+
       // 3. Cross-tenant KOT mutation rejected by KOTsService
       await expect(
         kotsService.updateKOTStatus(fx.tenantBId, kot.id, 'preparing')

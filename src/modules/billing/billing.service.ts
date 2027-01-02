@@ -20,13 +20,13 @@ export class BillingService {
   /**
    * Get or create the active billing meter for the current month
    */
-  async getOrCreateActiveMeter(tenantId: string): Promise<any> {
+  async getOrCreateActiveMeter(tenantId: string, dbConn: any = db): Promise<any> {
     const now = new Date();
     const billingPeriodStart = new Date(now.getFullYear(), now.getMonth(), 1);
     const billingPeriodEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
 
     // Look for an existing meter for this period
-    const [existingMeter] = await db
+    const [existingMeter] = await dbConn
       .select()
       .from(tenantBillingMeters)
       .where(
@@ -43,7 +43,7 @@ export class BillingService {
     }
 
     // Retrieve active staff count
-    const [staffCountRes] = await db
+    const [staffCountRes] = await dbConn
       .select({ count: sql<number>`count(*)` })
       .from(users)
       .where(
@@ -57,7 +57,7 @@ export class BillingService {
     const activeStaffCount = Number(staffCountRes?.count || 0);
 
     // Retrieve active device count
-    const [deviceCountRes] = await db
+    const [deviceCountRes] = await dbConn
       .select({ count: sql<number>`count(*)` })
       .from(devices)
       .where(
@@ -70,7 +70,7 @@ export class BillingService {
     const activeDeviceCount = Number(deviceCountRes?.count || 0);
 
     // Create a new billing meter record
-    const [newMeter] = await db
+    const [newMeter] = await dbConn
       .insert(tenantBillingMeters)
       .values({
         tenantId,
@@ -89,14 +89,14 @@ export class BillingService {
   }
 
   /**
-   * Increment the order count in the active billing meter
+   * Increment the order count in the active billing meter (atomic SQL increment, transaction-safe)
    */
-  async incrementOrderCount(tenantId: string): Promise<void> {
-    const meter = await this.getOrCreateActiveMeter(tenantId);
-    await db
+  async incrementOrderCount(tenantId: string, dbConn: any = db): Promise<void> {
+    const meter = await this.getOrCreateActiveMeter(tenantId, dbConn);
+    await dbConn
       .update(tenantBillingMeters)
       .set({
-        orderCount: meter.orderCount + 1,
+        orderCount: sql`${tenantBillingMeters.orderCount} + 1`,
         updatedAt: new Date(),
       })
       .where(eq(tenantBillingMeters.id, meter.id));

@@ -30,6 +30,7 @@ export type OrderTxHooks = {
 export type PlaceOrderOptions = {
   idempotencyKey?: string;
   txHooks?: OrderTxHooks;
+  onOrderCreatedInTx?: (tx: any, order: any) => Promise<void> | void;
 };
 
 export type OrderItemPayload = {
@@ -275,6 +276,10 @@ export class OrdersService {
           status: 'pending',
         })
         .returning();
+
+      if (options?.onOrderCreatedInTx) {
+        await options.onOrderCreatedInTx(tx, persistedOrder);
+      }
 
       return {
         order: persistedOrder,

@@ -78,6 +78,13 @@
       "when": 1798877341917,
       "tag": "0010_fin02_orders_idempotency",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798878689521,
+      "tag": "0011_f41_kots_composite_tenant_fk",
+      "breakpoints": true
     }
   ]
 }

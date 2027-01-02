@@ -67,7 +67,7 @@ export const ordersController = new Elysia({ prefix: '/v1/orders' })
       return { success: false, error: 'Restaurant is currently not accepting new orders.' };
     }
 
-    // placeOrder internally creates the KOT inside a transaction and emits EVENTS.NEW_KOT after commit
+    // placeOrder internally creates the KOT and increments billing meter inside the same transaction
     let result;
     const idempotencyKey = request.headers.get('idempotency-key') || undefined;
     try {
@@ -76,21 +76,17 @@ export const ordersController = new Elysia({ prefix: '/v1/orders' })
         branchId: realBranchId,
         type: 'paid',
         customerId: undefined,
-      }, { idempotencyKey });
+      }, {
+        idempotencyKey,
+        onOrderCreatedInTx: async (tx) => {
+          await billingService.incrementOrderCount(tenant.id, tx);
+        },
+      });
     } catch (err: any) {
       if (err?.status === 409) {
         set.status = 409;
       }
       return { success: false, error: err.message || 'Failed to place order' };
-    }
-
-    // Increment monthly billing order count (only for newly created orders, not idempotent replays)
-    if (!result?.idempotentReplay) {
-      try {
-        await billingService.incrementOrderCount(tenant.id);
-      } catch (err) {
-        console.error('Failed to increment order billing meter:', err);
-      }
     }
 
     return {

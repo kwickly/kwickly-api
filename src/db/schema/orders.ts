@@ -8,6 +8,7 @@ import {
   pgEnum,
   index,
   uniqueIndex,
+  unique,
 } from 'drizzle-orm/pg-core';
 import { relations, sql } from 'drizzle-orm';
 import { tenants } from './tenants';
@@ -72,6 +73,7 @@ export const orders = pgTable('orders', {
   idxTenantIdempotency: uniqueIndex('idx_orders_tenant_idempotency')
     .on(table.tenantId, table.idempotencyKey)
     .where(sql`${table.idempotencyKey} IS NOT NULL`),
+  unqIdTenant: unique('unq_orders_id_tenant').on(table.id, table.tenantId),
 }));
 
 // ─── Order Items ─────────────────────────────────────────────────────────────
