@@ -32,6 +32,9 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Dependency security scan (OSV)
+        run: bun run .github/scripts/osv-audit.ts
+
       - name: Apply database migrations
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/kwickly_test
