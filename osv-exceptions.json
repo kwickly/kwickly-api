@@ -14,7 +14,9 @@
       "reason": "Transitive zod@3.25.76 required by @trigger.dev/core@4.9.10 and @scalar/openapi-types@0.2.0. Patched in breaking major zod@4.6.6.",
       "compensatingControls": "Application src/ does not import zod directly or validate untrusted oversized collections with zod; Elysia routes use TypeBox (t.Object); OpenAPI/Swagger metadata is server-owned.",
       "owner": "CVSCharan",
-      "approvalStatus": "PENDING_OWNER_APPROVAL",
+      "approvalStatus": "APPROVED",
+      "approvalDate": "2027-01-02",
+      "approvedBy": "CVSCharan (owner)",
       "reviewBy": "2027-04-01"
     }
   ]
