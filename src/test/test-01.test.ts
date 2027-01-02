@@ -11,8 +11,13 @@ import {
 
 describe('S002 [TEST-01] Reusable PostgreSQL Qualification Foundation', () => {
   it('F33: enforces approved local/CI host and *_test DB identity guard', async () => {
+    const expected = validateTestConnectionUrl(process.env.DATABASE_URL);
     const dbName = await assertIsolatedTestDatabase();
-    expect(dbName).toBe('kwickly_test');
+    expect(dbName).toBe(expected.database);
+    expect(dbName.endsWith('_test')).toBe(true);
+
+    // Reject missing DATABASE_URL
+    expect(() => validateTestConnectionUrl(undefined)).toThrow('DATABASE_URL is required');
 
     // Reject remote/Neon hosts even if DB name ends in _test
     expect(() =>
@@ -90,5 +95,17 @@ describe('S002 [TEST-01] Reusable PostgreSQL Qualification Foundation', () => {
       .from(tenants)
       .where(inArray(tenants.id, [fx1.tenantAId, fx1.tenantBId, fx2.tenantAId, fx2.tenantBId]));
     expect(allRemaining.length).toBe(0);
+  });
+
+  it('F37: recovers cleanly from partial initialization failure without leaving orphaned rows', async () => {
+    const beforeTenants = await db.select({ id: tenants.id }).from(tenants);
+    const beforeCount = beforeTenants.length;
+
+    await expect(
+      createIsolatedMultiTenantFixtures('partialfail', { simulateFailureAfterBranchInsert: true })
+    ).rejects.toThrow('Simulated partial-initialization failure');
+
+    const afterTenants = await db.select({ id: tenants.id }).from(tenants);
+    expect(afterTenants.length).toBe(beforeCount);
   });
 });

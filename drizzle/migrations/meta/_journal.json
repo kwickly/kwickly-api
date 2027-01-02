@@ -71,6 +71,13 @@
       "when": 1798854913264,
       "tag": "0009_mig01_kots_tenant_id",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798877341917,
+      "tag": "0010_fin02_orders_idempotency",
+      "breakpoints": true
     }
   ]
 }

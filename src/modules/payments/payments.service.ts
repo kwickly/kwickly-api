@@ -57,15 +57,21 @@ export class PaymentsService {
       const razorpayOrderId = paymentEntity.order_id;
       const razorpayPaymentId = paymentEntity.id;
 
-      await db.transaction(async (tx) => {
-        // Find our payment record
+      return await db.transaction(async (tx) => {
+        // Find our payment record with row lock (FOR UPDATE)
         const [paymentRecord] = await tx
           .select()
           .from(payments)
           .where(eq(payments.razorpayOrderId, razorpayOrderId))
+          .for('update')
           .execute();
 
         if (!paymentRecord) throw new Error('Payment record not found');
+
+        // Idempotent webhook replay guard
+        if (paymentRecord.status === 'paid') {
+          return { success: true, idempotentReplay: true };
+        }
 
         // Update payment to paid
         await tx
@@ -93,6 +99,7 @@ export class PaymentsService {
             .where(eq(customerSubscriptions.id, paymentRecord.subscriptionId))
             .execute();
         }
+        return { success: true };
       });
     }
 

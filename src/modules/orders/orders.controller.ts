@@ -20,7 +20,7 @@ export const ordersController = new Elysia({ prefix: '/v1/orders' })
    * Public-facing endpoint for customers to place orders (e.g. from table QR code).
    * Does NOT require authentication.
    */
-  .post('/public/:slug', async ({ params: { slug }, body }) => {
+  .post('/public/:slug', async ({ params: { slug }, body, request, set }) => {
     // 1. Validation for dine_in mode & qrToken (before DB access)
     if (body.mode === 'dine_in' && !body.qrToken) {
       return { success: false, error: 'Dine-in orders require a valid table QR code.' };
@@ -67,25 +67,30 @@ export const ordersController = new Elysia({ prefix: '/v1/orders' })
       return { success: false, error: 'Restaurant is currently not accepting new orders.' };
     }
 
-    // placeOrder internally creates the KOT and emits EVENTS.NEW_KOT
-    // which triggers the WebSocket broadcast in index.ts
+    // placeOrder internally creates the KOT inside a transaction and emits EVENTS.NEW_KOT after commit
     let result;
+    const idempotencyKey = request.headers.get('idempotency-key') || undefined;
     try {
       result = await ordersService.placeOrder(tenant.id, {
         ...body,
         branchId: realBranchId,
         type: 'paid',
         customerId: undefined,
-      });
+      }, { idempotencyKey });
     } catch (err: any) {
+      if (err?.status === 409) {
+        set.status = 409;
+      }
       return { success: false, error: err.message || 'Failed to place order' };
     }
 
-    // Increment monthly billing order count
-    try {
-      await billingService.incrementOrderCount(tenant.id);
-    } catch (err) {
-      console.error('Failed to increment order billing meter:', err);
+    // Increment monthly billing order count (only for newly created orders, not idempotent replays)
+    if (!result?.idempotentReplay) {
+      try {
+        await billingService.incrementOrderCount(tenant.id);
+      } catch (err) {
+        console.error('Failed to increment order billing meter:', err);
+      }
     }
 
     return {

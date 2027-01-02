@@ -108,11 +108,15 @@ export async function assertMigrationsApplied(
 
   // Verify core schema invariants exist in information_schema
   const colRes: any = await queryDb.execute(
-    sql`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'tenants' AND column_name = 'dietary_type'`
+    sql`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' AND ((table_name = 'tenants' AND column_name = 'dietary_type') OR (table_name = 'kots' AND column_name = 'tenant_id'))`
   );
   const colRows = Array.isArray(colRes) ? colRes : colRes?.rows ?? [];
-  if (colRows.length === 0) {
+  const foundCols = new Set(colRows.map((r: any) => `${r.table_name}.${r.column_name}`));
+  if (!foundCols.has('tenants.dietary_type')) {
     throw new Error('Schema invariant failed: tenants.dietary_type column missing');
+  }
+  if (!foundCols.has('kots.tenant_id')) {
+    throw new Error('Schema invariant failed: kots.tenant_id column missing');
   }
 
   return { appliedCount, expectedCount, latestTag };
@@ -147,7 +151,8 @@ export interface MultiTenantFixtures {
  * Recovers cleanly if partial initialization fails.
  */
 export async function createIsolatedMultiTenantFixtures(
-  prefix = 't01'
+  prefix = 't01',
+  options?: { simulateFailureAfterBranchInsert?: boolean }
 ): Promise<MultiTenantFixtures> {
   await assertIsolatedTestDatabase();
 
@@ -209,6 +214,10 @@ export async function createIsolatedMultiTenantFixtures(
       { id: branchAId, tenantId: tenantAId, name: 'Branch A', status: 'ACTIVE', openingHours: ALL_HOURS_OPEN, timezone: 'UTC' },
       { id: branchBId, tenantId: tenantBId, name: 'Branch B', status: 'ACTIVE', openingHours: ALL_HOURS_OPEN, timezone: 'UTC' },
     ]);
+
+    if (options?.simulateFailureAfterBranchInsert) {
+      throw new Error('Simulated partial-initialization failure after branch insert');
+    }
 
     await db.insert(restaurantTables).values([
       { id: tableAId, branchId: branchAId, name: 'Table A1', capacity: 4, status: 'available', qrToken: qrA },
