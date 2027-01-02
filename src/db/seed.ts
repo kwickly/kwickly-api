@@ -617,6 +617,7 @@ async function main() {
       });
 
       await db.insert(schema.kots).values({
+        tenantId: order.tenantId,
         orderId: order.id,
         branchId: branch.id,
         status: order.status === 'delivered' ? 'completed' : 'preparing',

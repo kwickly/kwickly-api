@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
 import { kots } from '../../db/schema/kots.ts';
 import { eventBus, EVENTS } from '../../shared/events.ts';
@@ -21,7 +21,7 @@ export class KOTsService {
         updatedAt: new Date(),
         ...(status === 'completed' ? { completedAt: new Date() } : {})
       })
-      .where(eq(kots.id, kotId))
+      .where(and(eq(kots.id, kotId), eq(kots.tenantId, tenantId)))
       .returning();
 
     if (!updated) {

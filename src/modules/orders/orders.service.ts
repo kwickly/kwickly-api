@@ -6,6 +6,13 @@ import { menuItems } from '../../db/schema/menus.ts';
 import { eventBus, EVENTS } from '../../shared/events.ts';
 import { sql } from 'drizzle-orm';
 import { restaurantTables, tableSessions } from '../../db/schema/index.ts';
+import {
+  addMinor,
+  formatMinorToMoney,
+  multiplyMinorByQty,
+  parseMoneyToMinor,
+  subtractMinor,
+} from '../../shared/money.ts';
 
 export type OrderItemPayload = {
   menuItemId: string;
@@ -58,26 +65,26 @@ export class OrdersService {
 
     const priceMap = new Map(trueMenuItems.map((item) => [item.id, item]));
 
-    // 2. Calculate Totals
-    let subtotal = 0;
+    // 2. Calculate Totals (FIN-01: exact integer minor units)
+    let subtotalMinor = 0;
     const finalOrderItems = payload.items.map((payloadItem) => {
       const dbItem = priceMap.get(payloadItem.menuItemId)!;
-      const unitPrice = parseFloat(dbItem.price);
-      const totalLinePrice = unitPrice * payloadItem.quantity;
-      subtotal += totalLinePrice;
+      const unitMinor = parseMoneyToMinor(dbItem.price, { fieldName: 'menuItem.price' });
+      const lineTotalMinor = multiplyMinorByQty(unitMinor, payloadItem.quantity);
+      subtotalMinor = addMinor(subtotalMinor, lineTotalMinor);
 
       return {
         menuItemId: dbItem.id,
         name: dbItem.name, // Snapshot the name
         quantity: payloadItem.quantity,
         fulfillmentMode: payloadItem.fulfillmentMode,
-        unitPrice: unitPrice.toString(),
-        total: totalLinePrice.toString(),
+        unitPrice: formatMinorToMoney(unitMinor),
+        total: formatMinorToMoney(lineTotalMinor),
       };
     });
 
-    const discountAmount = 0; // Future: Apply coupons or predefined discounts here
-    const total = subtotal - discountAmount;
+    const discountMinor = 0; // Future: Apply coupons or predefined discounts here
+    const totalMinor = subtractMinor(subtotalMinor, discountMinor);
 
     // 3. Resolve Table & Session
     let tableId: string | undefined;
@@ -113,9 +120,9 @@ export class OrdersService {
         status: 'pending',
         paymentStatus: payload.paymentStatus || 'pending',
         paymentMethod: payload.paymentMethod || null,
-        subtotal: subtotal.toString(),
-        discountAmount: discountAmount.toString(),
-        total: total.toString(),
+        subtotal: formatMinorToMoney(subtotalMinor),
+        discountAmount: formatMinorToMoney(discountMinor),
+        total: formatMinorToMoney(totalMinor),
         tableNumber: table ? table.name : payload.tableNumber,
         tableId, // FK
         note: payload.note,
@@ -157,6 +164,7 @@ export class OrdersService {
     const [newKot] = await db
       .insert(kots)
       .values({
+        tenantId,
         orderId: newOrder.id,
         branchId: payload.branchId,
         tableSessionId: sessionId,
@@ -205,13 +213,13 @@ export class OrdersService {
 
     const priceMap = new Map(trueMenuItems.map((item) => [item.id, item]));
 
-    // 2. Calculate Totals
-    let subtotal = 0;
+    // 2. Calculate Totals (FIN-01: exact integer minor units)
+    let addedSubtotalMinor = 0;
     const finalOrderItems = payload.items.map((payloadItem) => {
       const dbItem = priceMap.get(payloadItem.menuItemId)!;
-      const unitPrice = parseFloat(dbItem.price);
-      const totalLinePrice = unitPrice * payloadItem.quantity;
-      subtotal += totalLinePrice;
+      const unitMinor = parseMoneyToMinor(dbItem.price, { fieldName: 'menuItem.price' });
+      const lineTotalMinor = multiplyMinorByQty(unitMinor, payloadItem.quantity);
+      addedSubtotalMinor = addMinor(addedSubtotalMinor, lineTotalMinor);
 
       return {
         orderId,
@@ -219,13 +227,10 @@ export class OrdersService {
         name: dbItem.name,
         quantity: payloadItem.quantity,
         fulfillmentMode: payloadItem.fulfillmentMode,
-        unitPrice: unitPrice.toString(),
-        total: totalLinePrice.toString(),
+        unitPrice: formatMinorToMoney(unitMinor),
+        total: formatMinorToMoney(lineTotalMinor),
       };
     });
-
-    const discountAmount = 0;
-    const total = subtotal - discountAmount;
 
     // 3. Execute Inserts (Sequential due to neon-http not supporting transactions)
     // 3a. Verify Order exists
@@ -237,15 +242,15 @@ export class OrdersService {
 
     if (!existingOrder) throw new Error('Order not found');
 
-    const newSubtotal = parseFloat(existingOrder.subtotal) + subtotal;
-    const newTotal = parseFloat(existingOrder.total) + subtotal; // Assuming discount amount doesn't change dynamically for append
+    const newSubtotalMinor = addMinor(parseMoneyToMinor(existingOrder.subtotal), addedSubtotalMinor);
+    const newTotalMinor = addMinor(parseMoneyToMinor(existingOrder.total), addedSubtotalMinor); // Assuming discount amount doesn't change dynamically for append
 
     // 3b. Update Master Order
     const [updatedOrder] = await db
       .update(orders)
       .set({
-        subtotal: newSubtotal.toString(),
-        total: newTotal.toString(),
+        subtotal: formatMinorToMoney(newSubtotalMinor),
+        total: formatMinorToMoney(newTotalMinor),
         updatedAt: new Date(),
       })
       .where(eq(orders.id, orderId))
@@ -310,13 +315,13 @@ export class OrdersService {
     }
     const priceMap = new Map(trueMenuItems.map((item) => [item.id, item]));
 
-    // 3. Calculate New Additions Totals
-    let newSubtotal = 0;
+    // 3. Calculate New Additions Totals (FIN-01: exact integer minor units)
+    let addedSubtotalMinor = 0;
     const finalOrderItems = payload.items.map((payloadItem) => {
       const dbItem = priceMap.get(payloadItem.menuItemId)!;
-      const unitPrice = parseFloat(dbItem.price);
-      const totalLinePrice = unitPrice * payloadItem.quantity;
-      newSubtotal += totalLinePrice;
+      const unitMinor = parseMoneyToMinor(dbItem.price, { fieldName: 'menuItem.price' });
+      const lineTotalMinor = multiplyMinorByQty(unitMinor, payloadItem.quantity);
+      addedSubtotalMinor = addMinor(addedSubtotalMinor, lineTotalMinor);
 
       return {
         orderId: existingOrder.id,
@@ -324,20 +329,23 @@ export class OrdersService {
         name: dbItem.name,
         quantity: payloadItem.quantity,
         fulfillmentMode: payloadItem.fulfillmentMode,
-        unitPrice: unitPrice.toString(),
-        total: totalLinePrice.toString(),
+        unitPrice: formatMinorToMoney(unitMinor),
+        total: formatMinorToMoney(lineTotalMinor),
       };
     });
 
     // 4. Update Order Totals
-    const currentSubtotal = parseFloat(existingOrder.subtotal);
-    const updatedSubtotal = currentSubtotal + newSubtotal;
-    const updatedTotal = updatedSubtotal - parseFloat(existingOrder.discountAmount);
+    const currentSubtotalMinor = parseMoneyToMinor(existingOrder.subtotal);
+    const updatedSubtotalMinor = addMinor(currentSubtotalMinor, addedSubtotalMinor);
+    const updatedTotalMinor = subtractMinor(
+      updatedSubtotalMinor,
+      parseMoneyToMinor(existingOrder.discountAmount)
+    );
 
     const [updatedOrder] = await db.update(orders)
       .set({
-        subtotal: updatedSubtotal.toString(),
-        total: updatedTotal.toString(),
+        subtotal: formatMinorToMoney(updatedSubtotalMinor),
+        total: formatMinorToMoney(updatedTotalMinor),
         updatedAt: new Date()
       })
       .where(eq(orders.id, existingOrder.id))
@@ -355,6 +363,7 @@ export class OrdersService {
     // 7. Generate New KOT for this round
     const [newKot] = await db.insert(kots)
       .values({
+        tenantId,
         orderId: existingOrder.id,
         branchId: existingOrder.branchId,
         tableSessionId: session.id,
