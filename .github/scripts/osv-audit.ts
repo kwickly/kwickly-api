@@ -212,9 +212,11 @@ export async function runOsvAudit(options: AuditOptions = {}): Promise<AuditResu
           inProdTree: prodReachable.has(hit.pkg.name),
           summary: v.summary || '',
         };
-        if (exc && new Date(exc.reviewBy).getTime() > nowFn()) {
+        const isApproved = exc?.approvalStatus === 'APPROVED';
+        const isUnexpired = exc ? new Date(exc.reviewBy).getTime() > nowFn() : false;
+        if (exc && isApproved && isUnexpired) {
           warnFn(
-            `[OSV EXCEPTION APPLIED] ${id} on ${hit.pkg.name}@${hit.pkg.version} (${sev}) — reviewBy ${exc.reviewBy} (${exc.approvalStatus || 'UNSPECIFIED'})`
+            `[OSV EXCEPTION APPLIED] ${id} on ${hit.pkg.name}@${hit.pkg.version} (${sev}) — reviewBy ${exc.reviewBy} (${exc.approvalStatus})`
           );
           exceptedBlocking.push({ ...record, exceptionReason: exc.reason, reviewBy: exc.reviewBy });
         } else {

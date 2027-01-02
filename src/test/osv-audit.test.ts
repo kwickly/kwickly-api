@@ -58,7 +58,7 @@ describe('SEC-DEP-01 [F51/F52] OSV Scanner Enforcement & SDK Runtime Smoke', () 
     expect(res.unapprovedBlocking.length).toBe(1);
   });
 
-  it('exits 0 with visible warning for valid matching exception, and exits 1 if expired or mismatched version', async () => {
+  it('exits 0 with visible warning for APPROVED unexpired exception, and exits 1 for pending, rejected, missing approvalStatus, expired, or mismatched version', async () => {
     const warnings: string[] = [];
     const mockFetch = (async (url: string) => {
       if (url.includes('querybatch')) {
@@ -70,11 +70,11 @@ describe('SEC-DEP-01 [F51/F52] OSV Scanner Enforcement & SDK Runtime Smoke', () 
       );
     }) as any;
 
-    // Valid matching exception
+    // Valid APPROVED + unexpired exception -> exit 0 with warning
     const valid = await runOsvAudit({
       ...makeFixtureFs({
         exc: JSON.stringify({
-          exceptions: [{ id: 'GHSA-2222', package: 'pkg-a', version: '1.0.0', severity: 'HIGH', reason: 'ok', reviewBy: '2027-04-01' }],
+          exceptions: [{ id: 'GHSA-2222', package: 'pkg-a', version: '1.0.0', severity: 'HIGH', approvalStatus: 'APPROVED', reason: 'ok', reviewBy: '2027-04-01' }],
         }),
       }),
       nowFn: () => new Date('2027-01-02T00:00:00Z').getTime(),
@@ -85,11 +85,47 @@ describe('SEC-DEP-01 [F51/F52] OSV Scanner Enforcement & SDK Runtime Smoke', () 
     expect(valid.exceptedBlocking.length).toBe(1);
     expect(warnings.some((w) => w.includes('OSV EXCEPTION APPLIED'))).toBe(true);
 
+    // F53: PENDING_OWNER_APPROVAL -> exit 1
+    const pending = await runOsvAudit({
+      ...makeFixtureFs({
+        exc: JSON.stringify({
+          exceptions: [{ id: 'GHSA-2222', package: 'pkg-a', version: '1.0.0', severity: 'HIGH', approvalStatus: 'PENDING_OWNER_APPROVAL', reason: 'ok', reviewBy: '2027-04-01' }],
+        }),
+      }),
+      nowFn: () => new Date('2027-01-02T00:00:00Z').getTime(),
+      fetchFn: mockFetch,
+    });
+    expect(pending.exitCode).toBe(1);
+
+    // F53: REJECTED -> exit 1
+    const rejected = await runOsvAudit({
+      ...makeFixtureFs({
+        exc: JSON.stringify({
+          exceptions: [{ id: 'GHSA-2222', package: 'pkg-a', version: '1.0.0', severity: 'HIGH', approvalStatus: 'REJECTED', reason: 'ok', reviewBy: '2027-04-01' }],
+        }),
+      }),
+      nowFn: () => new Date('2027-01-02T00:00:00Z').getTime(),
+      fetchFn: mockFetch,
+    });
+    expect(rejected.exitCode).toBe(1);
+
+    // F53: Missing approvalStatus -> exit 1
+    const missingStatus = await runOsvAudit({
+      ...makeFixtureFs({
+        exc: JSON.stringify({
+          exceptions: [{ id: 'GHSA-2222', package: 'pkg-a', version: '1.0.0', severity: 'HIGH', reason: 'ok', reviewBy: '2027-04-01' }],
+        }),
+      }),
+      nowFn: () => new Date('2027-01-02T00:00:00Z').getTime(),
+      fetchFn: mockFetch,
+    });
+    expect(missingStatus.exitCode).toBe(1);
+
     // Expired exception -> exit 1
     const expired = await runOsvAudit({
       ...makeFixtureFs({
         exc: JSON.stringify({
-          exceptions: [{ id: 'GHSA-2222', package: 'pkg-a', version: '1.0.0', severity: 'HIGH', reason: 'ok', reviewBy: '2026-12-01' }],
+          exceptions: [{ id: 'GHSA-2222', package: 'pkg-a', version: '1.0.0', severity: 'HIGH', approvalStatus: 'APPROVED', reason: 'ok', reviewBy: '2026-12-01' }],
         }),
       }),
       nowFn: () => new Date('2027-01-02T00:00:00Z').getTime(),
@@ -101,7 +137,7 @@ describe('SEC-DEP-01 [F51/F52] OSV Scanner Enforcement & SDK Runtime Smoke', () 
     const mismatched = await runOsvAudit({
       ...makeFixtureFs({
         exc: JSON.stringify({
-          exceptions: [{ id: 'GHSA-2222', package: 'pkg-a', version: '2.0.0', severity: 'HIGH', reason: 'ok', reviewBy: '2027-04-01' }],
+          exceptions: [{ id: 'GHSA-2222', package: 'pkg-a', version: '2.0.0', severity: 'HIGH', approvalStatus: 'APPROVED', reason: 'ok', reviewBy: '2027-04-01' }],
         }),
       }),
       nowFn: () => new Date('2027-01-02T00:00:00Z').getTime(),
