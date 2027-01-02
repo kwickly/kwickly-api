@@ -127,8 +127,9 @@ describe('S001 Runtime Security Qualification', () => {
     });
 
     it('controller validates qrToken before DB access', async () => {
+      const path = await import('path');
       const controllerSource = await import('fs').then(fs => fs.readFileSync(
-        '/Volumes/CVS Sandisk 1TB SkyBlue/Kwickly/Garage/kwickly-api/src/modules/orders/orders.controller.ts', 
+        path.resolve(import.meta.dir, '../orders/orders.controller.ts'),
         'utf-8'
       ));
       expect(controllerSource).toContain("if (body.mode === 'dine_in' && !body.qrToken)");
