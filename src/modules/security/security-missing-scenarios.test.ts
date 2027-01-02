@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeAll, afterAll } from 'bun:test';
 import { db } from '../../db/index.ts';
-import { tenants, branches, restaurantTables, orders, auditLogs } from '../../db/schema/index.ts';
-import { eq } from 'drizzle-orm';
+import { tenants, branches, restaurantTables, orders, auditLogs, users } from '../../db/schema/index.ts';
+import { eq, sql } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 
 let fixturesCreated = false;
@@ -25,7 +25,11 @@ async function seedFixtures() {
     await db.insert(branches).values([
       { id: testBranchId, tenantId: testTenantId, name: 'Main Branch', status: 'ACTIVE' },
       { id: testBranch2Id, tenantId: testTenant2Id, name: 'Downtown Branch', status: 'ACTIVE' },
-    });
+    ]);
+    await db.insert(restaurantTables).values([
+      { id: randomUUID(), branchId: testBranchId, name: 'Table 1', capacity: 4, status: 'available', qrToken: 'SEC001T1' },
+      { id: randomUUID(), branchId: testBranch2Id, name: 'Table A', capacity: 2, status: 'available', qrToken: 'SEC001T2' },
+    ]);
   }
   fixturesCreated = true;
 }
@@ -51,22 +55,32 @@ describe('S001 Security Missing Scenarios', () => {
 
   describe('SEC-03.5', () => {
     it('persists audit log with correct attribution', async () => {
-      const auditEntry = { tenantId: testTenantId, branchId: testBranchId, userId: randomUUID(), action: 'impersonation_attempt', resourceType: 'user', resourceId: randomUUID(), details: JSON.stringify({ targetTenantId: testTenant2Id }), timestamp: new Date() };
-      const inserted = await db.insert(auditLogs).values(auditEntry).returning({ id: auditLogs.id });
+      const testUserId = randomUUID();
+      await db.insert(users).values({ id: testUserId, tenantId: testTenantId, branchId: testBranchId, name: 'Test User', role: 'cashier', status: 'ACTIVE' });
+      const auditEntry = { tenantId: testTenantId, userId: testUserId, userRole: 'cashier', method: 'POST', path: '/v1/auth/impersonate', payload: { targetTenantId: testTenant2Id }, statusCode: 200 };
+      const inserted = await db.insert(auditLogs).values(auditEntry).returning();
       expect(inserted.length).toBe(1);
     });
   });
 
   describe('SEC-03.5', () => {
     it('prevents accessing tables from another tenant', async () => {
-      const tenant2Tables = await db.select({ id: restaurantTables.id, branchId: restaurantTables.branchId, tenantId: restaurantTables.tenantId }).from(restaurantTables).where(eq(restaurantTables.branchId, testBranch2Id)).execute();
-      tenant2Tables.forEach(table => { 
-        expect((table as any).branchId).toBe(testBranch2Id); 
-        expect((table as any).tenantId).toBe(testTenant2Id); 
+      const tenant2Tables = await db.select({ id: restaurantTables.id, branchId: restaurantTables.branchId, tenantId: branches.tenantId })
+        .from(restaurantTables)
+        .innerJoin(branches, eq(restaurantTables.branchId, branches.id))
+        .where(eq(restaurantTables.branchId, testBranch2Id)).execute();
+      tenant2Tables.forEach(table => {
+        expect(table.branchId).toBe(testBranch2Id);
+        expect(table.tenantId).toBe(testTenant2Id);
       });
-      const tenant1Tables = await db.select({ id: restaurantTables.id }).from(restaurantTables).where(eq(restaurantTables.branchId, testBranchId)).execute();
+      const tenant1Tables = await db.select({ id: restaurantTables.id, branchId: restaurantTables.branchId, tenantId: branches.tenantId })
+        .from(restaurantTables)
+        .innerJoin(branches, eq(restaurantTables.branchId, branches.id))
+        .where(eq(restaurantTables.branchId, testBranchId)).execute();
       const allTables = [...tenant2Tables, ...tenant1Tables];
-      expect(allTables.some((t: any) => t.branchId === testBranchId && t.tenantId === testTenantId)).toBe(false);
+      // Tables from branch2 must never resolve to tenant1's tenantId
+      const leaked = allTables.filter(t => t.branchId === testBranch2Id && t.tenantId === testTenantId);
+      expect(leaked.length).toBe(0);
     });
   });
 });
