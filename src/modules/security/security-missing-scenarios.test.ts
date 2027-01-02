@@ -53,22 +53,25 @@ describe('S001 Security Missing Scenarios', () => {
   beforeAll(async () => { await seedFixtures(); });
   afterAll(async () => { await cleanupFixtures(); });
 
-  describe('SEC-03.5', () => {
-    it('persists audit log with correct attribution', async () => {
+  describe('Supporting DB persistence (SEC-03)', () => {
+    it('supports schema-compliant audit_logs insertion', async () => {
       const testUserId = randomUUID();
-      await db.insert(users).values({ id: testUserId, tenantId: testTenantId, branchId: testBranchId, name: 'Test User', role: 'cashier', status: 'ACTIVE' });
-      const auditEntry = { tenantId: testTenantId, userId: testUserId, userRole: 'cashier', method: 'POST', path: '/v1/auth/impersonate', payload: { targetTenantId: testTenant2Id }, statusCode: 200 };
+      await db.insert(users).values({ id: testUserId, tenantId: testTenantId, branchId: testBranchId, name: 'Test Admin', role: 'platform_owner', status: 'ACTIVE' });
+      const auditEntry = { tenantId: testTenantId, userId: testUserId, userRole: 'platform_owner', method: 'POST', path: '/v1/platform/impersonate', payload: { targetTenantId: testTenant2Id }, statusCode: 200 };
       const inserted = await db.insert(auditLogs).values(auditEntry).returning();
       expect(inserted.length).toBe(1);
+      expect(inserted[0]!.tenantId).toBe(testTenantId);
+      expect(inserted[0]!.userId).toBe(testUserId);
     });
   });
 
-  describe('SEC-03.5', () => {
-    it('prevents accessing tables from another tenant', async () => {
+  describe('Relational integrity (TEN-01)', () => {
+    it('resolves restaurant_tables through branches to distinct tenant ownership', async () => {
       const tenant2Tables = await db.select({ id: restaurantTables.id, branchId: restaurantTables.branchId, tenantId: branches.tenantId })
         .from(restaurantTables)
         .innerJoin(branches, eq(restaurantTables.branchId, branches.id))
         .where(eq(restaurantTables.branchId, testBranch2Id)).execute();
+      expect(tenant2Tables.length).toBe(1);
       tenant2Tables.forEach(table => {
         expect(table.branchId).toBe(testBranch2Id);
         expect(table.tenantId).toBe(testTenant2Id);
@@ -77,6 +80,7 @@ describe('S001 Security Missing Scenarios', () => {
         .from(restaurantTables)
         .innerJoin(branches, eq(restaurantTables.branchId, branches.id))
         .where(eq(restaurantTables.branchId, testBranchId)).execute();
+      expect(tenant1Tables.length).toBe(1);
       const allTables = [...tenant2Tables, ...tenant1Tables];
       // Tables from branch2 must never resolve to tenant1's tenantId
       const leaked = allTables.filter(t => t.branchId === testBranch2Id && t.tenantId === testTenantId);

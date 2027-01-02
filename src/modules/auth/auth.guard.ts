@@ -59,20 +59,26 @@ export const authPlugin = (app: Elysia) => app
       }
       payload.tenantId = impersonateTenantId;
 
-      // Audit trail: record impersonation request
+      // Audit trail: record impersonation request (fail closed if audit persistence fails)
       const ipAddress = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
       const userAgent = request.headers.get('user-agent') || 'unknown';
-      await db.insert(auditLogs).values({
-        tenantId: impersonateTenantId,
-        userId: payload.sub,
-        userRole: payload.role,
-        method: 'POST',
-        path: '/v1/platform/impersonate',
-        payload: { impersonatedTenantId: impersonateTenantId, originalTenantId },
-        statusCode: 200,
-        ipAddress,
-        userAgent,
-      }).catch((err) => console.error('[Audit] impersonation log failed:', err));
+      try {
+        await db.insert(auditLogs).values({
+          tenantId: impersonateTenantId,
+          userId: payload.sub,
+          userRole: payload.role,
+          method: 'POST',
+          path: '/v1/platform/impersonate',
+          payload: { impersonatedTenantId: impersonateTenantId, originalTenantId },
+          statusCode: 200,
+          ipAddress,
+          userAgent,
+        });
+      } catch (err) {
+        console.error('[Audit] impersonation log failed:', err);
+        set.status = 500;
+        return { user: null };
+      }
     }
 
     return { user: payload };

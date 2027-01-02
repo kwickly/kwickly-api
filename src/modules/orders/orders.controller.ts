@@ -56,10 +56,10 @@ export const ordersController = new Elysia({ prefix: '/v1/orders' })
         return { success: false, error: 'Branch not found' };
       }
     } else {
-      const [branch] = await db.select().from(branches).where(eq(branches.id, realBranchId)).limit(1);
+      const [branch] = await db.select().from(branches).where(and(eq(branches.id, realBranchId), eq(branches.tenantId, tenant.id))).limit(1);
       branchData = branch;
       if (!branchData) {
-        return { success: false, error: 'Branch not found' };
+        return { success: false, error: body.qrToken ? 'Invalid or inactive table QR code.' : 'Branch not found' };
       }
     }
 
