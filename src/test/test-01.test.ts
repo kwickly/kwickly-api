@@ -3,57 +3,92 @@ import { inArray } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { tenants, branches, menuItems } from '../db/schema/index.ts';
 import {
+  validateTestConnectionUrl,
   assertIsolatedTestDatabase,
   assertMigrationsApplied,
   createIsolatedMultiTenantFixtures,
 } from './fixtures.ts';
 
 describe('S002 [TEST-01] Reusable PostgreSQL Qualification Foundation', () => {
-  it('enforces *_test database identity guard and rejects non-test databases', async () => {
+  it('F33: enforces approved local/CI host and *_test DB identity guard', async () => {
     const dbName = await assertIsolatedTestDatabase();
     expect(dbName).toBe('kwickly_test');
+
+    // Reject remote/Neon hosts even if DB name ends in _test
+    expect(() =>
+      validateTestConnectionUrl('postgres://user:pass@ep-cool-pooler.aws.neon.tech:5432/kwickly_test')
+    ).toThrow('unapproved host');
+
+    // Reject non-_test DB on localhost
+    expect(() =>
+      validateTestConnectionUrl('postgres://cvs@localhost:5432/kwickly_prod')
+    ).toThrow('non-test database');
 
     const fakeProdDb = {
       execute: async () => [{ db_name: 'neondb' }],
     };
-    await expect(assertIsolatedTestDatabase(fakeProdDb)).rejects.toThrow(
-      'Refusing to run test fixtures against non-test database "neondb"'
-    );
+    await expect(
+      assertIsolatedTestDatabase(fakeProdDb, 'postgres://cvs@localhost:5432/kwickly_test')
+    ).rejects.toThrow('Refusing to run test fixtures against non-test database "neondb"');
   });
 
-  it('verifies committed Drizzle migrations are applied (0000..0008)', async () => {
-    const count = await assertMigrationsApplied(9);
-    expect(count).toBeGreaterThanOrEqual(9);
+  it('F34: derives expected migrations from _journal.json and verifies schema invariants', async () => {
+    const info = await assertMigrationsApplied();
+    expect(info.expectedCount).toBeGreaterThanOrEqual(9);
+    expect(info.appliedCount).toBeGreaterThanOrEqual(info.expectedCount);
+    expect(info.latestTag.length).toBeGreaterThan(0);
   });
 
-  it('seeds isolated multi-tenant fixtures and cleans up strictly its own rows', async () => {
-    const fx = await createIsolatedMultiTenantFixtures('test01');
+  it('F35: supports concurrent fixture instances, idempotent cleanup, and leaves sibling fixtures intact', async () => {
+    const [fx1, fx2] = await Promise.all([
+      createIsolatedMultiTenantFixtures('conc1'),
+      createIsolatedMultiTenantFixtures('conc2'),
+    ]);
+
     try {
-      const seededTenants = await db
+      const bothTenants = await db
         .select()
         .from(tenants)
-        .where(inArray(tenants.id, [fx.tenantAId, fx.tenantBId]));
-      expect(seededTenants.length).toBe(2);
+        .where(inArray(tenants.id, [fx1.tenantAId, fx1.tenantBId, fx2.tenantAId, fx2.tenantBId]));
+      expect(bothTenants.length).toBe(4);
 
-      const seededBranches = await db
+      const bothBranches = await db
         .select()
         .from(branches)
-        .where(inArray(branches.id, [fx.branchAId, fx.branchBId]));
-      expect(seededBranches.length).toBe(2);
+        .where(inArray(branches.id, [fx1.branchAId, fx1.branchBId, fx2.branchAId, fx2.branchBId]));
+      expect(bothBranches.length).toBe(4);
 
-      const seededItems = await db
+      const bothItems = await db
         .select()
         .from(menuItems)
-        .where(inArray(menuItems.id, [fx.menuItemAId, fx.menuItemBId]));
-      expect(seededItems.length).toBe(2);
+        .where(inArray(menuItems.id, [fx1.menuItemAId, fx1.menuItemBId, fx2.menuItemAId, fx2.menuItemBId]));
+      expect(bothItems.length).toBe(4);
+
+      // Cleanup fx1 only — fx2 must remain completely intact
+      await fx1.cleanup();
+      // Idempotent repeated cleanup
+      await fx1.cleanup();
+
+      const fx1Remaining = await db
+        .select()
+        .from(tenants)
+        .where(inArray(tenants.id, [fx1.tenantAId, fx1.tenantBId]));
+      expect(fx1Remaining.length).toBe(0);
+
+      const fx2Remaining = await db
+        .select()
+        .from(tenants)
+        .where(inArray(tenants.id, [fx2.tenantAId, fx2.tenantBId]));
+      expect(fx2Remaining.length).toBe(2);
     } finally {
-      await fx.cleanup();
+      await fx1.cleanup();
+      await fx2.cleanup();
     }
 
-    const remaining = await db
+    const allRemaining = await db
       .select()
       .from(tenants)
-      .where(inArray(tenants.id, [fx.tenantAId, fx.tenantBId]));
-    expect(remaining.length).toBe(0);
+      .where(inArray(tenants.id, [fx1.tenantAId, fx1.tenantBId, fx2.tenantAId, fx2.tenantBId]));
+    expect(allRemaining.length).toBe(0);
   });
 });

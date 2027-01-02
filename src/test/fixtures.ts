@@ -1,5 +1,7 @@
 import { randomUUID } from 'crypto';
-import { eq, inArray, sql } from 'drizzle-orm';
+import fs from 'fs';
+import path from 'path';
+import { inArray, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   tenants,
@@ -27,13 +29,46 @@ const ALL_HOURS_OPEN = {
   sun: { open: '00:00', close: '23:59' },
 };
 
+const APPROVED_LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', 'postgres']);
+
+/**
+ * Validates that a connection URL targets an approved local/CI disposable host
+ * and a *_test database name before any connection or mutation occurs (F33).
+ */
+export function validateTestConnectionUrl(rawUrl: string | undefined): { host: string; database: string } {
+  if (!rawUrl || rawUrl.trim().length === 0) {
+    throw new Error('DATABASE_URL is required for isolated test execution.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('DATABASE_URL is not a valid PostgreSQL connection URL.');
+  }
+  const host = parsed.hostname.toLowerCase();
+  const database = parsed.pathname.replace(/^\//, '');
+  if (!APPROVED_LOCAL_HOSTS.has(host)) {
+    throw new Error(
+      `Refusing to run test fixtures against unapproved host "${host}". Only local/CI disposable hosts (${Array.from(APPROVED_LOCAL_HOSTS).join(', ')}) are permitted.`
+    );
+  }
+  if (!database.endsWith('_test')) {
+    throw new Error(
+      `Refusing to run test fixtures against non-test database "${database || 'unknown'}". Expected *_test.`
+    );
+  }
+  return { host, database };
+}
+
 /**
  * Fail-closed guard ensuring destructive test fixtures never run against
- * production, staging, or developer Neon databases.
+ * production, staging, or developer Neon databases (F33).
  */
 export async function assertIsolatedTestDatabase(
-  queryDb: { execute: (q: any) => Promise<any> } = db
+  queryDb: { execute: (q: any) => Promise<any> } = db,
+  connectionUrl: string | undefined = process.env.DATABASE_URL
 ): Promise<string> {
+  validateTestConnectionUrl(connectionUrl);
   const res: any = await queryDb.execute(sql`SELECT current_database() AS db_name`);
   const row = Array.isArray(res) ? res[0] : res?.rows?.[0];
   const dbName: string | undefined = row?.db_name;
@@ -46,21 +81,41 @@ export async function assertIsolatedTestDatabase(
 }
 
 /**
- * Verifies committed Drizzle migrations have been applied to the test database.
+ * Derives expected migration count and latest tag from drizzle/migrations/meta/_journal.json
+ * and verifies that drizzle.__drizzle_migrations and key schema invariants match (F34).
  */
 export async function assertMigrationsApplied(
-  minCount = 9,
   queryDb: { execute: (q: any) => Promise<any> } = db
-): Promise<number> {
+): Promise<{ appliedCount: number; expectedCount: number; latestTag: string }> {
+  const journalPath = path.resolve(import.meta.dir, '../../drizzle/migrations/meta/_journal.json');
+  const journal = JSON.parse(fs.readFileSync(journalPath, 'utf-8')) as {
+    entries: Array<{ idx: number; tag: string; when: number }>;
+  };
+  const expectedCount = journal.entries.length;
+  const latestEntry = journal.entries[journal.entries.length - 1];
+  const latestTag = latestEntry?.tag ?? 'unknown';
+
   const res: any = await queryDb.execute(
     sql`SELECT count(*)::int AS cnt FROM drizzle.__drizzle_migrations`
   );
   const row = Array.isArray(res) ? res[0] : res?.rows?.[0];
-  const count = Number(row?.cnt ?? 0);
-  if (count < minCount) {
-    throw new Error(`Expected >= ${minCount} applied Drizzle migrations, found ${count}`);
+  const appliedCount = Number(row?.cnt ?? 0);
+  if (appliedCount < expectedCount) {
+    throw new Error(
+      `Expected >= ${expectedCount} applied Drizzle migrations (latest: ${latestTag}), found ${appliedCount}`
+    );
   }
-  return count;
+
+  // Verify core schema invariants exist in information_schema
+  const colRes: any = await queryDb.execute(
+    sql`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'tenants' AND column_name = 'dietary_type'`
+  );
+  const colRows = Array.isArray(colRes) ? colRes : colRes?.rows ?? [];
+  if (colRows.length === 0) {
+    throw new Error('Schema invariant failed: tenants.dietary_type column missing');
+  }
+
+  return { appliedCount, expectedCount, latestTag };
 }
 
 export interface MultiTenantFixtures {
@@ -87,8 +142,9 @@ export interface MultiTenantFixtures {
 }
 
 /**
- * Seeds isolated, RUN_ID-scoped two-tenant fixtures and returns a deterministic
- * cleanup function that only deletes records owned by this fixture instance.
+ * Seeds isolated, RUN_ID-scoped two-tenant fixtures and returns a deterministic,
+ * idempotent cleanup function that only deletes records owned by this instance (F35).
+ * Recovers cleanly if partial initialization fails.
  */
 export async function createIsolatedMultiTenantFixtures(
   prefix = 't01'
@@ -114,38 +170,6 @@ export async function createIsolatedMultiTenantFixtures(
   const menuCatBId = randomUUID();
   const menuItemAId = randomUUID();
   const menuItemBId = randomUUID();
-
-  await db.insert(tenants).values([
-    { id: tenantAId, name: `Tenant A ${runId}`, slug: slugA, plan: 'GROWTH', status: 'ACTIVE', maxTables: 10 },
-    { id: tenantBId, name: `Tenant B ${runId}`, slug: slugB, plan: 'GROWTH', status: 'ACTIVE', maxTables: 10 },
-  ]);
-
-  await db.insert(branches).values([
-    { id: branchAId, tenantId: tenantAId, name: 'Branch A', status: 'ACTIVE', openingHours: ALL_HOURS_OPEN, timezone: 'UTC' },
-    { id: branchBId, tenantId: tenantBId, name: 'Branch B', status: 'ACTIVE', openingHours: ALL_HOURS_OPEN, timezone: 'UTC' },
-  ]);
-
-  await db.insert(restaurantTables).values([
-    { id: tableAId, branchId: branchAId, name: 'Table A1', capacity: 4, status: 'available', qrToken: qrA },
-    { id: tableBId, branchId: branchBId, name: 'Table B1', capacity: 4, status: 'available', qrToken: qrB },
-  ]);
-
-  await db.insert(users).values([
-    { id: platformOwnerAId, tenantId: tenantAId, branchId: branchAId, name: 'Platform Owner A', role: 'platform_owner', status: 'ACTIVE' },
-    { id: tenantOwnerAId, tenantId: tenantAId, branchId: branchAId, name: 'Owner A', role: 'tenant_owner', status: 'ACTIVE' },
-    { id: cashierAId, tenantId: tenantAId, branchId: branchAId, name: 'Cashier A', role: 'cashier', status: 'ACTIVE' },
-    { id: tenantOwnerBId, tenantId: tenantBId, branchId: branchBId, name: 'Owner B', role: 'tenant_owner', status: 'ACTIVE' },
-  ]);
-
-  await db.insert(menuCategories).values([
-    { id: menuCatAId, tenantId: tenantAId, name: 'Cat A' },
-    { id: menuCatBId, tenantId: tenantBId, name: 'Cat B' },
-  ]);
-
-  await db.insert(menuItems).values([
-    { id: menuItemAId, tenantId: tenantAId, categoryId: menuCatAId, name: 'Item A', price: '250.00' },
-    { id: menuItemBId, tenantId: tenantBId, categoryId: menuCatBId, name: 'Item B', price: '180.00' },
-  ]);
 
   const cleanup = async () => {
     await assertIsolatedTestDatabase();
@@ -174,6 +198,43 @@ export async function createIsolatedMultiTenantFixtures(
     await db.delete(branches).where(inArray(branches.id, branchIds));
     await db.delete(tenants).where(inArray(tenants.id, tenantIds));
   };
+
+  try {
+    await db.insert(tenants).values([
+      { id: tenantAId, name: `Tenant A ${runId}`, slug: slugA, plan: 'GROWTH', status: 'ACTIVE', maxTables: 10 },
+      { id: tenantBId, name: `Tenant B ${runId}`, slug: slugB, plan: 'GROWTH', status: 'ACTIVE', maxTables: 10 },
+    ]);
+
+    await db.insert(branches).values([
+      { id: branchAId, tenantId: tenantAId, name: 'Branch A', status: 'ACTIVE', openingHours: ALL_HOURS_OPEN, timezone: 'UTC' },
+      { id: branchBId, tenantId: tenantBId, name: 'Branch B', status: 'ACTIVE', openingHours: ALL_HOURS_OPEN, timezone: 'UTC' },
+    ]);
+
+    await db.insert(restaurantTables).values([
+      { id: tableAId, branchId: branchAId, name: 'Table A1', capacity: 4, status: 'available', qrToken: qrA },
+      { id: tableBId, branchId: branchBId, name: 'Table B1', capacity: 4, status: 'available', qrToken: qrB },
+    ]);
+
+    await db.insert(users).values([
+      { id: platformOwnerAId, tenantId: tenantAId, branchId: branchAId, name: 'Platform Owner A', role: 'platform_owner', status: 'ACTIVE' },
+      { id: tenantOwnerAId, tenantId: tenantAId, branchId: branchAId, name: 'Owner A', role: 'tenant_owner', status: 'ACTIVE' },
+      { id: cashierAId, tenantId: tenantAId, branchId: branchAId, name: 'Cashier A', role: 'cashier', status: 'ACTIVE' },
+      { id: tenantOwnerBId, tenantId: tenantBId, branchId: branchBId, name: 'Owner B', role: 'tenant_owner', status: 'ACTIVE' },
+    ]);
+
+    await db.insert(menuCategories).values([
+      { id: menuCatAId, tenantId: tenantAId, name: 'Cat A' },
+      { id: menuCatBId, tenantId: tenantBId, name: 'Cat B' },
+    ]);
+
+    await db.insert(menuItems).values([
+      { id: menuItemAId, tenantId: tenantAId, categoryId: menuCatAId, name: 'Item A', price: '250.00' },
+      { id: menuItemBId, tenantId: tenantBId, categoryId: menuCatBId, name: 'Item B', price: '180.00' },
+    ]);
+  } catch (err) {
+    await cleanup().catch(() => {});
+    throw err;
+  }
 
   return {
     runId,
