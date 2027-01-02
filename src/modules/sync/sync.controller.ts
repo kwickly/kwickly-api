@@ -1,5 +1,6 @@
 import { Elysia, t } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
+import { requireEnv } from '../../shared/env';
 
 /**
  * Sync Controller
@@ -10,7 +11,7 @@ export const syncController = new Elysia({ prefix: '/v1/sync' })
   .use(
     jwt({
       name: 'jwt',
-      secret: process.env.JWT_SECRET || 'fallback-secret-for-dev',
+      secret: requireEnv('JWT_SECRET'),
     })
   )
   .ws('/ws', {

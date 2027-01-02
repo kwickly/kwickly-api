@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { triggerClient } from '@trigger.dev/sdk';
+import { requireEnv } from '../shared/env';
 
 /**
  * Initialize Trigger.dev client for background jobs.
@@ -7,7 +8,8 @@ import { triggerClient } from '@trigger.dev/sdk';
  */
 export const trigger = triggerClient({
   id: 'kwickly-api',
-  apiKey: process.env.TRIGGER_API_KEY || 'tr_dev_fallback',
+  // Use TRIGGER_SECRET_KEY to match .env configuration
+  apiKey: requireEnv('TRIGGER_SECRET_KEY'),
   apiUrl: process.env.TRIGGER_API_URL,
 });
 

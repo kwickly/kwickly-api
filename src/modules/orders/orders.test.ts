@@ -1,5 +1,6 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { Elysia } from 'elysia';
+import jwt from 'jsonwebtoken';
 import { OrdersService } from './orders.service.ts';
 
 spyOn(OrdersService.prototype, 'placeOrder').mockImplementation(async (tenantId: string, payload: any) => {
@@ -33,11 +34,16 @@ spyOn(OrdersService.prototype, 'placeOrder').mockImplementation(async (tenantId:
 
 spyOn(OrdersService.prototype, 'getOrderHistory').mockResolvedValue([]);
 
-// Create a mock token for authPlugin bypass
-import jwt from 'jsonwebtoken';
+// Create a mock token for authPlugin bypass.
+// SEC-01: Use JWT_SECRET from env — fail if missing (no hardcoded fallback).
+// NOTE: JWT_SECRET is validated at server startup via validateRequiredEnv() in src/index.ts.
+const TEST_JWT_SECRET = process.env.JWT_SECRET;
+if (!TEST_JWT_SECRET) {
+  throw new Error('JWT_SECRET is required for orders.test.ts — set it in .env or CI environment');
+}
 const mockJwtToken = jwt.sign(
   { sub: 'mock-user', role: 'customer', tenantId: 'tenant-123', branchId: 'branch-123' },
-  process.env.JWT_SECRET || 'super-secret-fallback-key'
+  TEST_JWT_SECRET
 );
 
 import { ordersController } from './orders.controller';

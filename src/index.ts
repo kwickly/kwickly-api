@@ -4,9 +4,13 @@ import { logger } from './shared/logger.ts';
 import { app } from './server.ts';
 import { eventBus, EVENTS } from './shared/events.ts';
 import { payrollController } from './modules/payroll/payroll.controller.ts';
+import { validateRequiredEnv } from './shared/env.ts';
 
 async function bootstrap() {
   try {
+    // SEC-01: fail closed at startup if required secrets are missing.
+    validateRequiredEnv();
+    logger.info('Required environment variables verified.');
     logger.info('Verifying database connection...');
     
     // For both neon-http and postgres-js, we can execute a simple query
